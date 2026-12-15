@@ -49,6 +49,15 @@ public class SecurityConfig {
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
         config.setAllowedOrigins(List.of("http://localhost:4200"));
+        config.setAllowedOrigins(List.of("\r\n"
+        		+ "digi-bookbank-library-frontend.vercel.app"));
+        config.setAllowedOrigins(List.of("\r\n"
+        		+ "        digi-bookbank-library-frontend-4i1g7o5rw.vercel.app"));
+
+
+        
+        config.setAllowedOrigins(List.of("\r\n"
+        		+ "digi-bookbank-library-fr-git-5bd0a7-vishvakant28-8966s-projects.vercel.app"));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
