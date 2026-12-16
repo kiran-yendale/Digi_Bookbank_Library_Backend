@@ -15,6 +15,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
+
 import java.util.List;
 
 @Configuration
@@ -48,18 +49,17 @@ public class SecurityConfig {
     @Bean
     public CorsConfigurationSource corsConfigurationSource() {
         CorsConfiguration config = new CorsConfiguration();
-        config.setAllowedOrigins(List.of("http://localhost:4200"));
-        config.setAllowedOrigins(List.of("\r\n"
-        		+ "digi-bookbank-library-frontend.vercel.app"));
-        config.setAllowedOrigins(List.of("\r\n"
-        		+ "        digi-bookbank-library-frontend-4i1g7o5rw.vercel.app"));
 
+        // Ek hi baar set karo, har origin me https:// hona zaroori hai, koi extra space ya \r\n nahi
+        config.setAllowedOriginPatterns(List.of(
+                "http://localhost:4200",
+                "https://digi-bookbank-library-*.vercel.app"
+        ));
 
-        
-        config.setAllowedOrigins(List.of("\r\n"
-        		+ "digi-bookbank-library-fr-git-5bd0a7-vishvakant28-8966s-projects.vercel.app"));
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
+        config.setMaxAge(3600L);
+
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
         source.registerCorsConfiguration("/**", config);
         return source;
