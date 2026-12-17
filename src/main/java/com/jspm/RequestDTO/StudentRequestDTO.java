@@ -4,7 +4,8 @@ package com.jspm.RequestDTO;
 public class StudentRequestDTO {
 
     private String studentName;
-    private String studentNumber;
+    private String mobileNumber;
+    private String email;
     private String department;
     private String studentClass;
 
@@ -19,12 +20,20 @@ public class StudentRequestDTO {
         this.studentName = studentName;
     }
 
-    public String getStudentNumber() {
-        return studentNumber;
+    public String getMobileNumber() {
+        return mobileNumber;
     }
 
-    public void setStudentNumber(String studentNumber) {
-        this.studentNumber = studentNumber;
+    public void setMobileNumber(String mobileNumber) {
+        this.mobileNumber = mobileNumber;
+    }
+
+    public String getEmail() {
+        return email;
+    }
+
+    public void setEmail(String email) {
+        this.email = email;
     }
 
     public String getDepartment() {

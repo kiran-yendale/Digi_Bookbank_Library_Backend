@@ -2,7 +2,6 @@
 package com.jspm.ServicesImpl;
 
 import java.util.ArrayList;
-
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -53,7 +52,9 @@ public class StudentServiceImpl implements StudentService {
 
         List<StudentEntity> studentsToSave = new ArrayList<>();
         List<String> errors = new ArrayList<>();
-        Set<String> uploadedNumbers = new HashSet<>();
+
+        // Track mobile numbers from the uploaded file
+        Set<String> uploadedMobileNumbers = new HashSet<>();
 
         int totalRecords = records.size();
         int importedRecords = 0;
@@ -75,28 +76,42 @@ public class StudentServiceImpl implements StudentService {
                     ? ""
                     : dto.getStudentName().trim();
 
-            String studentNumber = dto.getStudentNumber() == null
+            String mobileNumber = dto.getMobileNumber() == null
                     ? ""
-                    : dto.getStudentNumber().trim();
+                    : dto.getMobileNumber().trim();
 
-            if (studentName.isBlank() || studentNumber.isBlank()) {
+            // Required field validation
+            if (studentName.isBlank() || mobileNumber.isBlank()) {
                 errors.add("Row " + excelRowNumber
-                        + ": Student name and student number are required.");
+                        + ": Student name and mobile number are required.");
                 skippedRecords++;
                 continue;
             }
 
-            if (!uploadedNumbers.add(studentNumber)) {
+            // Basic mobile number validation
+            String normalizedMobile = mobileNumber.replaceAll("[\\s()-]", "");
+
+            if (!normalizedMobile.matches("^\\+?[0-9]{10,15}$")) {
                 errors.add("Row " + excelRowNumber
-                        + ": Duplicate student number in uploaded file: "
-                        + studentNumber);
+                        + ": Invalid mobile number: " + mobileNumber);
                 skippedRecords++;
                 continue;
             }
 
-            if (studentRepository.existsByStudentNumber(studentNumber)) {
+            // Duplicate check inside uploaded Excel file
+            if (!uploadedMobileNumbers.add(normalizedMobile)) {
                 errors.add("Row " + excelRowNumber
-                        + ": Student already exists: " + studentNumber);
+                        + ": Duplicate mobile number in uploaded file: "
+                        + mobileNumber);
+                skippedRecords++;
+                continue;
+            }
+
+            // Duplicate check inside database
+            if (studentRepository.existsByMobileNumber(normalizedMobile)) {
+                errors.add("Row " + excelRowNumber
+                        + ": Student already exists with mobile number: "
+                        + mobileNumber);
                 skippedRecords++;
                 continue;
             }
@@ -104,15 +119,22 @@ public class StudentServiceImpl implements StudentService {
             StudentEntity student = new StudentEntity();
 
             student.setStudentName(studentName);
-            student.setStudentNumber(studentNumber);
+            student.setMobileNumber(normalizedMobile);
+
+            student.setEmail(
+                    dto.getEmail() == null || dto.getEmail().isBlank()
+                            ? null
+                            : dto.getEmail().trim());
 
             student.setDepartment(
                     dto.getDepartment() == null
+                            || dto.getDepartment().isBlank()
                             ? null
                             : dto.getDepartment().trim());
 
             student.setStudentClass(
                     dto.getStudentClass() == null
+                            || dto.getStudentClass().isBlank()
                             ? null
                             : dto.getStudentClass().trim());
 

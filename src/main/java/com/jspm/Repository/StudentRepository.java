@@ -10,7 +10,7 @@ import com.jspm.Entity.StudentEntity;
 public interface StudentRepository
         extends JpaRepository<StudentEntity, Long> {
 
-    boolean existsByStudentNumber(String studentNumber);
+    boolean existsByMobileNumber(String mobileNumber);
 
-    StudentEntity findByStudentNumber(String studentNumber);
+    StudentEntity findByMobileNumber(String mobileNumber);
 }

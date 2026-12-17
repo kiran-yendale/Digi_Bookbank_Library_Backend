@@ -45,7 +45,6 @@ public class ExcelHelper {
         ).toLowerCase(Locale.ROOT);
 
         switch (extension) {
-
             case "xlsx":
             case "xls":
                 return readExcel(file.getInputStream());
@@ -59,7 +58,6 @@ public class ExcelHelper {
         }
     }
 
-    // Read XLS and XLSX
     private static List<StudentRequestDTO> readExcel(
             InputStream inputStream) throws IOException {
 
@@ -74,7 +72,6 @@ public class ExcelHelper {
             }
 
             Sheet sheet = workbook.getSheetAt(0);
-
             Row headerRow = sheet.getRow(sheet.getFirstRowNum());
 
             if (headerRow == null) {
@@ -101,16 +98,24 @@ public class ExcelHelper {
                 StudentRequestDTO dto = new StudentRequestDTO();
 
                 dto.setStudentName(
-                        getCellValue(row, columns.get("studentname"), formatter));
+                        getCellValue(row, columns.get("studentname"),
+                                formatter));
 
-                dto.setStudentNumber(
-                        getCellValue(row, columns.get("studentnumber"), formatter));
+                dto.setMobileNumber(
+                        getCellValue(row, columns.get("mobilenumber"),
+                                formatter));
+
+                dto.setEmail(
+                        getCellValue(row, columns.get("email"),
+                                formatter));
 
                 dto.setDepartment(
-                        getCellValue(row, columns.get("department"), formatter));
+                        getCellValue(row, columns.get("department"),
+                                formatter));
 
                 dto.setStudentClass(
-                        getCellValue(row, columns.get("studentclass"), formatter));
+                        getCellValue(row, columns.get("studentclass"),
+                                formatter));
 
                 students.add(dto);
             }
@@ -119,7 +124,6 @@ public class ExcelHelper {
         return students;
     }
 
-    // Read CSV
     private static List<StudentRequestDTO> readCSV(
             InputStream inputStream) throws IOException {
 
@@ -137,7 +141,6 @@ public class ExcelHelper {
             }
 
             String[] headers = parseCSVLine(headerLine);
-
             Map<String, Integer> columns = new HashMap<>();
 
             for (int i = 0; i < headers.length; i++) {
@@ -161,8 +164,11 @@ public class ExcelHelper {
                 dto.setStudentName(
                         getCSVValue(values, columns.get("studentname")));
 
-                dto.setStudentNumber(
-                        getCSVValue(values, columns.get("studentnumber")));
+                dto.setMobileNumber(
+                        getCSVValue(values, columns.get("mobilenumber")));
+
+                dto.setEmail(
+                        getCSVValue(values, columns.get("email")));
 
                 dto.setDepartment(
                         getCSVValue(values, columns.get("department")));
@@ -177,7 +183,6 @@ public class ExcelHelper {
         return students;
     }
 
-    // Find Excel column indexes
     private static Map<String, Integer> getColumnIndexes(
             Row headerRow,
             DataFormatter formatter) {
@@ -185,7 +190,6 @@ public class ExcelHelper {
         Map<String, Integer> columns = new HashMap<>();
 
         for (Cell cell : headerRow) {
-
             String header = normalizeHeader(
                     formatter.formatCellValue(cell));
 
@@ -195,19 +199,17 @@ public class ExcelHelper {
         return columns;
     }
 
-    // Validate required columns
     private static void validateHeaders(
             Map<String, Integer> columns) {
 
         if (!columns.containsKey("studentname")
-                || !columns.containsKey("studentnumber")) {
+                || !columns.containsKey("mobilenumber")) {
 
             throw new IllegalArgumentException(
-                    "Required columns: Student Name and Student Number.");
+                    "Required columns: Student Name and Mobile Number.");
         }
     }
 
-    // Normalize header names
     private static String normalizeHeader(String header) {
 
         if (header == null) {
@@ -220,19 +222,19 @@ public class ExcelHelper {
                 .toLowerCase(Locale.ROOT)
                 .replaceAll("[\\s_-]+", "");
 
-        // Accept common alternative column names
         switch (normalized) {
 
             case "name":
             case "studentfullname":
                 return "studentname";
 
-            case "studentno":
-            case "rollno":
-            case "rollnumber":
-            case "prn":
-            case "studentid":
-                return "studentnumber";
+            case "mobile":
+            case "phone":
+            case "phonenumber":
+            case "mobileno":
+            case "contactnumber":
+            case "contactno":
+                return "mobilenumber";
 
             case "class":
             case "standard":
@@ -243,7 +245,6 @@ public class ExcelHelper {
         }
     }
 
-    // Read Excel cell
     private static String getCellValue(
             Row row,
             Integer columnIndex,
@@ -264,7 +265,6 @@ public class ExcelHelper {
         return formatter.formatCellValue(cell).trim();
     }
 
-    // Read CSV value
     private static String getCSVValue(
             String[] values,
             Integer columnIndex) {
@@ -276,15 +276,12 @@ public class ExcelHelper {
         return values[columnIndex].trim();
     }
 
-    // Check empty Excel rows
     private static boolean isEmptyRow(
             Row row,
             DataFormatter formatter) {
 
         for (Cell cell : row) {
-
-            if (!formatter.formatCellValue(cell)
-                    .trim().isEmpty()) {
+            if (!formatter.formatCellValue(cell).trim().isEmpty()) {
                 return false;
             }
         }
@@ -292,13 +289,10 @@ public class ExcelHelper {
         return true;
     }
 
-    // CSV parser: supports quoted values and commas
     private static String[] parseCSVLine(String line) {
 
         List<String> values = new ArrayList<>();
-
         StringBuilder value = new StringBuilder();
-
         boolean insideQuotes = false;
 
         for (int i = 0; i < line.length(); i++) {

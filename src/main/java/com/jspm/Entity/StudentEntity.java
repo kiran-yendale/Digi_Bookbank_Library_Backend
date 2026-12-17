@@ -8,8 +8,8 @@ import jakarta.persistence.*;
     name = "students",
     uniqueConstraints = {
         @UniqueConstraint(
-            name = "uk_student_number",
-            columnNames = "student_number"
+            name = "uk_student_mobile",
+            columnNames = "mobile_number"
         )
     }
 )
@@ -22,10 +22,7 @@ public class StudentEntity {
     @Column(name = "student_name", nullable = false)
     private String studentName;
 
-    @Column(name = "student_number", nullable = false, unique = true)
-    private String studentNumber;
-
-    @Column(name = "mobile_number")
+    @Column(name = "mobile_number", nullable = false, unique = true)
     private String mobileNumber;
 
     @Column(name = "email")
@@ -54,14 +51,6 @@ public class StudentEntity {
 
     public void setStudentName(String studentName) {
         this.studentName = studentName;
-    }
-
-    public String getStudentNumber() {
-        return studentNumber;
-    }
-
-    public void setStudentNumber(String studentNumber) {
-        this.studentNumber = studentNumber;
     }
 
     public String getMobileNumber() {
@@ -96,4 +85,3 @@ public class StudentEntity {
         this.studentClass = studentClass;
     }
 }
-
