@@ -5,13 +5,17 @@ import com.jspm.Security.JwtAuthFilter;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+
 import org.springframework.http.HttpMethod;
+
 import org.springframework.security.config.Customizer;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.config.http.SessionCreationPolicy;
+
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
+
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
 
@@ -41,28 +45,24 @@ public class SecurityConfig {
     }
 
     // ==========================================
-    // SPRING SECURITY CONFIGURATION
+    // SECURITY FILTER CHAIN
     // ==========================================
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http)
-            throws Exception {
+    public SecurityFilterChain securityFilterChain(
+            HttpSecurity http) throws Exception {
 
         http
-            // Disable CSRF for stateless REST APIs
             .csrf(csrf -> csrf.disable())
 
-            // Enable CORS
             .cors(Customizer.withDefaults())
 
-            // JWT-based stateless authentication
             .sessionManagement(session ->
                 session.sessionCreationPolicy(
                     SessionCreationPolicy.STATELESS
                 )
             )
 
-            // Endpoint permissions
             .authorizeHttpRequests(auth -> auth
 
                 // Allow browser preflight requests
@@ -71,58 +71,46 @@ public class SecurityConfig {
                     "/**"
                 ).permitAll()
 
-                // ==================================
-                // LIBRARIAN AUTHENTICATION
-                // ==================================
-
+                // Public authentication endpoints
                 .requestMatchers(
-                    HttpMethod.POST,
                     "/api/auth/login",
                     "/api/auth/register"
                 ).permitAll()
 
-                // ==================================
-                // STUDENT REGISTRATION
-                // ==================================
-
-                // Student mobile lookup
+                // Student registration: mobile lookup
                 .requestMatchers(
                     HttpMethod.POST,
                     "/api/students/lookup"
                 ).permitAll()
 
-                // Send email OTP
+                // Student registration: send email OTP
                 .requestMatchers(
                     HttpMethod.POST,
                     "/api/students/send-email-otp"
                 ).permitAll()
 
-                // Verify email OTP
+                // Student registration: verify email OTP
                 .requestMatchers(
                     HttpMethod.POST,
                     "/api/students/verify-email-otp"
                 ).permitAll()
 
-                // Fetch verified student details
+                // Registration token is validated by service
                 .requestMatchers(
                     HttpMethod.GET,
                     "/api/students/verified-details"
                 ).permitAll()
 
-                // Complete student registration
+                // Registration token is validated by service
                 .requestMatchers(
                     HttpMethod.POST,
                     "/api/students/register"
                 ).permitAll()
 
-                // ==================================
-                // ALL OTHER APIs
-                // ==================================
-
+                // All other endpoints require authentication
                 .anyRequest().authenticated()
             )
 
-            // JWT filter
             .addFilterBefore(
                 jwtAuthFilter,
                 UsernamePasswordAuthenticationFilter.class
@@ -140,34 +128,33 @@ public class SecurityConfig {
 
         CorsConfiguration config = new CorsConfiguration();
 
-        // Allowed frontend origins
-        config.setAllowedOriginPatterns(
-            List.of(
-                "http://localhost:4200",
-                "https://digi-bookbank-library-*.vercel.app"
-            )
-        );
+        config.setAllowedOrigins(List.of(
+            "http://localhost:4200",
+            "https://digi-bookbank-library-frontend.vercel.app"
+        ));
 
-        // Allowed HTTP methods
-        config.setAllowedMethods(
-            List.of(
-                "GET",
-                "POST",
-                "PUT",
-                "DELETE",
-                "OPTIONS"
-            )
-        );
+        config.setAllowedMethods(List.of(
+            "GET",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+            "OPTIONS"
+        ));
 
-        // Allowed request headers
-        config.setAllowedHeaders(
-            List.of("*")
-        );
+        config.setAllowedHeaders(List.of(
+            "Authorization",
+            "Content-Type",
+            "Accept",
+            "Origin"
+        ));
 
-        // Allow credentials
+        config.setExposedHeaders(List.of(
+            "Authorization"
+        ));
+
         config.setAllowCredentials(true);
 
-        // Cache preflight response
         config.setMaxAge(3600L);
 
         UrlBasedCorsConfigurationSource source =
