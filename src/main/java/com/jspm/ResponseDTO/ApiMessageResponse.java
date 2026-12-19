@@ -1,8 +1,12 @@
+
 package com.jspm.ResponseDTO;
 
 public class ApiMessageResponse {
 
     private String message;
+
+    public ApiMessageResponse() {
+    }
 
     public ApiMessageResponse(String message) {
         this.message = message;
@@ -10,5 +14,9 @@ public class ApiMessageResponse {
 
     public String getMessage() {
         return message;
+    }
+
+    public void setMessage(String message) {
+        this.message = message;
     }
 }

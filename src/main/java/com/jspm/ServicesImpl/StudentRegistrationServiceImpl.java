@@ -2,12 +2,19 @@
 package com.jspm.ServicesImpl;
 
 import java.io.IOException;
-import java.nio.file.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.HexFormat;
+import java.util.Locale;
 import java.util.UUID;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
@@ -26,64 +33,68 @@ import com.jspm.Repository.RegistrationTokenRepository;
 import com.jspm.Repository.StudentRegistrationRepository;
 import com.jspm.Repository.StudentRepository;
 
-import com.jspm.RequestDTO.SendOtpRequest;
-import com.jspm.RequestDTO.VerifyOtpRequest;
+import com.jspm.RequestDTO.StudentLookupRequest;
+import com.jspm.RequestDTO.SendEmailOtpRequest;
+import com.jspm.RequestDTO.VerifyEmailOtpRequest;
 
+import com.jspm.ResponseDTO.StudentLookupResponse;
 import com.jspm.ResponseDTO.ApiMessageResponse;
 import com.jspm.ResponseDTO.OtpVerificationResponse;
 import com.jspm.ResponseDTO.VerifiedStudentResponse;
 
-import com.jspm.Service.Msg91Service;
+import com.jspm.Service.EmailOtpSender;
 import com.jspm.Service.StudentRegistrationService;
-@Transactional(noRollbackFor =
-ResponseStatusException.class)
+
 @Service
+@Transactional(noRollbackFor = ResponseStatusException.class)
 public class StudentRegistrationServiceImpl
         implements StudentRegistrationService {
+
+    private static final Logger log =
+        LoggerFactory.getLogger(StudentRegistrationServiceImpl.class);
+
+    private static final int OTP_LENGTH = 6;
+    private static final int MAX_OTP_ATTEMPTS = 5;
+    private static final long MAX_PHOTO_SIZE = 5L * 1024 * 1024;
 
     private final StudentRepository studentRepository;
     private final OtpChallengeRepository otpRepository;
     private final RegistrationTokenRepository tokenRepository;
     private final StudentRegistrationRepository registrationRepository;
-    private final Msg91Service msg91Service;
+    private final EmailOtpSender emailOtpSender;
 
     private final SecureRandom secureRandom = new SecureRandom();
 
     @Value("${app.registration.photo-dir:./uploads/student-photos}")
     private String photoDirectory;
 
+    @Value("${app.registration.otp-expiry-minutes:5}")
+    private long otpExpiryMinutes;
+
+    @Value("${app.registration.otp-resend-seconds:60}")
+    private long otpResendSeconds;
+
+    @Value("${app.registration.token-expiry-minutes:10}")
+    private long tokenExpiryMinutes;
+
     public StudentRegistrationServiceImpl(
         StudentRepository studentRepository,
         OtpChallengeRepository otpRepository,
         RegistrationTokenRepository tokenRepository,
         StudentRegistrationRepository registrationRepository,
-        Msg91Service msg91Service
+        EmailOtpSender emailOtpSender
     ) {
         this.studentRepository = studentRepository;
         this.otpRepository = otpRepository;
         this.tokenRepository = tokenRepository;
         this.registrationRepository = registrationRepository;
-        this.msg91Service = msg91Service;
+        this.emailOtpSender = emailOtpSender;
     }
 
-    // Generate SHA-256 token hash
-    private String hashToken(String token) {
-        try {
-            MessageDigest digest =
-                MessageDigest.getInstance("SHA-256");
+    // ------------------------------------------
+    // COMMON VALIDATION AND SECURITY METHODS
+    // ------------------------------------------
 
-            byte[] hash = digest.digest(
-                token.getBytes(java.nio.charset.StandardCharsets.UTF_8)
-            );
-
-            return HexFormat.of().formatHex(hash);
-
-        } catch (Exception e) {
-            throw new RuntimeException("Token hashing failed", e);
-        }
-    }
-
-    // Validate Indian mobile number
     private String normalizeMobile(String mobile) {
 
         if (mobile == null) {
@@ -105,13 +116,78 @@ public class StudentRegistrationServiceImpl
         return number;
     }
 
-    // STEP 1: Send OTP
-    @Override
-    @Transactional
-    public ApiMessageResponse sendOtp(SendOtpRequest request) {
+    private String normalizeEmail(String email) {
 
-        String mobile =
-            normalizeMobile(request.getMobileNumber());
+        if (email == null || email.isBlank()) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "Email address is required."
+            );
+        }
+
+        String normalized = email.trim().toLowerCase(Locale.ROOT);
+
+        if (normalized.length() > 150 ||
+            !normalized.matches(
+                "^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@" +
+                "[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?" +
+                "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)+$"
+            )) {
+
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "Enter a valid email address."
+            );
+        }
+
+        return normalized;
+    }
+
+    private String hashValue(String value) {
+
+        try {
+            MessageDigest digest =
+                MessageDigest.getInstance("SHA-256");
+
+            byte[] hash = digest.digest(
+                value.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+            );
+
+            return HexFormat.of().formatHex(hash);
+
+        } catch (Exception exception) {
+            log.error("SHA-256 hashing operation failed.", exception);
+
+            throw new IllegalStateException(
+                "Security hashing operation failed."
+            );
+        }
+    }
+
+    private String generateOtp() {
+
+        int number = secureRandom.nextInt(1_000_000);
+
+        return String.format("%06d", number);
+    }
+
+    private String generateRegistrationToken() {
+
+        byte[] randomBytes = new byte[32];
+        secureRandom.nextBytes(randomBytes);
+
+        return HexFormat.of().formatHex(randomBytes);
+    }
+
+    private boolean hashesMatch(String first, String second) {
+
+        return MessageDigest.isEqual(
+            first.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            second.getBytes(java.nio.charset.StandardCharsets.UTF_8)
+        );
+    }
+
+    private StudentEntity findStudent(String mobile) {
 
         StudentEntity student =
             studentRepository.findByMobileNumber(mobile);
@@ -123,6 +199,62 @@ public class StudentRegistrationServiceImpl
             );
         }
 
+        return student;
+    }
+
+    // ------------------------------------------
+    // STEP 1: LOOKUP STUDENT
+    // ------------------------------------------
+
+    @Override
+    @Transactional(readOnly = true)
+    public StudentLookupResponse lookupStudent(
+        StudentLookupRequest request
+    ) {
+
+        String mobile =
+            normalizeMobile(request.getMobileNumber());
+
+        log.info("Student lookup started.");
+
+        if (registrationRepository.existsByMobileNumber(mobile)) {
+            throw new ResponseStatusException(
+                HttpStatus.CONFLICT,
+                "You have already completed registration."
+            );
+        }
+
+        StudentEntity student = findStudent(mobile);
+
+        log.info("Student record found successfully.");
+
+        return new StudentLookupResponse(
+            student.getStudentName(),
+            student.getMobileNumber(),
+            student.getDepartment(),
+            student.getStudentClass()
+        );
+    }
+
+    // ------------------------------------------
+    // STEP 2: SEND EMAIL OTP
+    // ------------------------------------------
+
+    @Override
+    public ApiMessageResponse sendEmailOtp(
+        SendEmailOtpRequest request
+    ) {
+
+        String mobile =
+            normalizeMobile(request.getMobileNumber());
+
+        String email =
+            normalizeEmail(request.getEmail());
+
+        log.info("Email OTP process started.");
+
+        StudentEntity student = findStudent(mobile);
+
         if (registrationRepository.existsByMobileNumber(mobile)) {
             throw new ResponseStatusException(
                 HttpStatus.CONFLICT,
@@ -132,58 +264,80 @@ public class StudentRegistrationServiceImpl
 
         LocalDateTime now = LocalDateTime.now();
 
-        // 60-second resend cooldown
+        // Apply cooldown across all email changes for this mobile.
         otpRepository
             .findTopByMobileNumberOrderByCreatedAtDesc(mobile)
             .ifPresent(previous -> {
-                if (previous.getCreatedAt()
-                    .plusSeconds(60).isAfter(now)) {
 
+                LocalDateTime nextAllowed =
+                    previous.getCreatedAt().plusSeconds(otpResendSeconds);
+
+                if (nextAllowed.isAfter(now)) {
                     throw new ResponseStatusException(
                         HttpStatus.TOO_MANY_REQUESTS,
-                        "Please wait 60 seconds before requesting another OTP."
+                        "Please wait before requesting another OTP."
                     );
                 }
             });
 
-        // Call MSG91
-        String requestId;
-
-        try {
-            requestId = msg91Service.sendOtp(mobile);
-        } catch (Exception e) {
-            throw new ResponseStatusException(
-                HttpStatus.BAD_GATEWAY,
-                "Unable to send OTP. Please try again later."
-            );
-        }
+        String otp = generateOtp();
 
         OtpChallengeEntity challenge =
             new OtpChallengeEntity();
 
-        challenge.setMobileNumber(mobile);
-        challenge.setMsg91RequestId(requestId);
+        challenge.setMobileNumber(student.getMobileNumber());
+        challenge.setEmail(email);
+        challenge.setOtpHash(hashValue(otp));
         challenge.setCreatedAt(now);
-        challenge.setExpiresAt(now.plusMinutes(5));
+        challenge.setExpiresAt(now.plusMinutes(otpExpiryMinutes));
         challenge.setAttempts(0);
         challenge.setVerified(false);
 
-        otpRepository.save(challenge);
+        // Save the challenge before sending the email.
+        otpRepository.saveAndFlush(challenge);
+
+        try {
+
+            emailOtpSender.sendOtp(email, otp);
+
+            log.info("Email OTP sent successfully.");
+
+        } catch (Exception exception) {
+
+            log.error(
+                "Email OTP delivery failed. Challenge will be invalidated.",
+                exception
+            );
+
+            // Prevent a failed delivery challenge from being verified.
+            challenge.setExpiresAt(now);
+            otpRepository.save(challenge);
+
+            throw new ResponseStatusException(
+                HttpStatus.BAD_GATEWAY,
+                "Unable to send email OTP. Please try again later."
+            );
+        }
 
         return new ApiMessageResponse(
-            "OTP sent successfully."
+            "Email verification OTP sent successfully."
         );
     }
 
-    // STEP 2: Verify OTP
+    // ------------------------------------------
+    // STEP 3: VERIFY EMAIL OTP
+    // ------------------------------------------
+
     @Override
-    @Transactional
-    public OtpVerificationResponse verifyOtp(
-        VerifyOtpRequest request
+    public OtpVerificationResponse verifyEmailOtp(
+        VerifyEmailOtpRequest request
     ) {
 
         String mobile =
             normalizeMobile(request.getMobileNumber());
+
+        String email =
+            normalizeEmail(request.getEmail());
 
         String otp = request.getOtp();
 
@@ -194,13 +348,18 @@ public class StudentRegistrationServiceImpl
             );
         }
 
+        log.info("Email OTP verification started.");
+
         OtpChallengeEntity challenge =
             otpRepository
-                .findTopByMobileNumberOrderByCreatedAtDesc(mobile)
+                .findTopByMobileNumberAndEmailOrderByCreatedAtDesc(
+                    mobile,
+                    email
+                )
                 .orElseThrow(() ->
                     new ResponseStatusException(
                         HttpStatus.BAD_REQUEST,
-                        "Please request an OTP first."
+                        "Please request an OTP for this email address first."
                     )
                 );
 
@@ -213,37 +372,32 @@ public class StudentRegistrationServiceImpl
             );
         }
 
-        if (challenge.getExpiresAt().isBefore(now)) {
+        if (!challenge.getExpiresAt().isAfter(now)) {
             throw new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
                 "OTP expired. Please request a new OTP."
             );
         }
 
-        if (challenge.getAttempts() >= 5) {
+        if (challenge.getAttempts() >= MAX_OTP_ATTEMPTS) {
             throw new ResponseStatusException(
                 HttpStatus.TOO_MANY_REQUESTS,
-                "Maximum OTP attempts exceeded."
+                "Maximum OTP attempts exceeded. Request a new OTP later."
             );
         }
 
-        challenge.setAttempts(
-            challenge.getAttempts() + 1
+        challenge.setAttempts(challenge.getAttempts() + 1);
+
+        boolean validOtp = hashesMatch(
+            challenge.getOtpHash(),
+            hashValue(otp)
         );
 
-        boolean verified;
+        if (!validOtp) {
 
-        try {
-            verified = msg91Service.verifyOtp(mobile, otp);
-        } catch (Exception e) {
-            throw new ResponseStatusException(
-                HttpStatus.BAD_GATEWAY,
-                "Unable to verify OTP. Please try again."
-            );
-        }
-
-        if (!verified) {
             otpRepository.save(challenge);
+
+            log.warn("Invalid email OTP attempt.");
 
             throw new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
@@ -254,27 +408,32 @@ public class StudentRegistrationServiceImpl
         challenge.setVerified(true);
         otpRepository.save(challenge);
 
-        // Create random, single-use registration token
-        String registrationToken =
-            UUID.randomUUID().toString();
+        // Generate a secure registration token.
+        String rawToken = generateRegistrationToken();
 
         RegistrationTokenEntity token =
             new RegistrationTokenEntity();
 
         token.setMobileNumber(mobile);
-        token.setTokenHash(hashToken(registrationToken));
-        token.setExpiresAt(now.plusMinutes(10));
+        token.setEmail(email);
+        token.setTokenHash(hashValue(rawToken));
+        token.setExpiresAt(now.plusMinutes(tokenExpiryMinutes));
         token.setUsed(false);
 
         tokenRepository.save(token);
 
+        log.info("Email verification successful. Registration token created.");
+
         return new OtpVerificationResponse(
-            "Mobile number verified successfully.",
-            registrationToken
+            "Email verified successfully.",
+            rawToken
         );
     }
 
-    // Validate registration token
+    // ------------------------------------------
+    // COMMON: VALIDATE REGISTRATION TOKEN
+    // ------------------------------------------
+
     private RegistrationTokenEntity getValidToken(
         String rawToken
     ) {
@@ -286,30 +445,28 @@ public class StudentRegistrationServiceImpl
             );
         }
 
-        String tokenHash = hashToken(rawToken);
+        String tokenHash = hashValue(rawToken);
 
         RegistrationTokenEntity token =
-            tokenRepository.findByTokenHash(tokenHash)
+            tokenRepository
+                .findByTokenHashAndUsedFalseAndExpiresAtAfter(
+                    tokenHash,
+                    LocalDateTime.now()
+                )
                 .orElseThrow(() ->
                     new ResponseStatusException(
                         HttpStatus.UNAUTHORIZED,
-                        "Invalid registration token."
+                        "Invalid, expired or already used registration token."
                     )
                 );
-
-        if (token.isUsed() ||
-            token.getExpiresAt().isBefore(LocalDateTime.now())) {
-
-            throw new ResponseStatusException(
-                HttpStatus.UNAUTHORIZED,
-                "Registration token expired or already used."
-            );
-        }
 
         return token;
     }
 
-    // STEP 3: Get verified student details
+    // ------------------------------------------
+    // STEP 4: GET VERIFIED STUDENT DETAILS
+    // ------------------------------------------
+
     @Override
     @Transactional(readOnly = true)
     public VerifiedStudentResponse getVerifiedStudent(
@@ -320,27 +477,23 @@ public class StudentRegistrationServiceImpl
             getValidToken(rawToken);
 
         StudentEntity student =
-            studentRepository.findByMobileNumber(
-                token.getMobileNumber()
-            );
+            findStudent(token.getMobileNumber());
 
-        if (student == null) {
-            throw new ResponseStatusException(
-                HttpStatus.NOT_FOUND,
-                "Student record not found."
-            );
-        }
+        log.info("Verified student details retrieved.");
 
         return new VerifiedStudentResponse(
             student.getStudentName(),
             student.getMobileNumber(),
-            student.getEmail(),
+            token.getEmail(),
             student.getDepartment(),
             student.getStudentClass()
         );
     }
 
-    // STEP 4: Save student photo
+    // ------------------------------------------
+    // SAVE STUDENT PHOTO
+    // ------------------------------------------
+
     private String savePhoto(MultipartFile photo) {
 
         if (photo == null || photo.isEmpty()) {
@@ -350,7 +503,7 @@ public class StudentRegistrationServiceImpl
             );
         }
 
-        if (photo.getSize() > 5 * 1024 * 1024) {
+        if (photo.getSize() > MAX_PHOTO_SIZE) {
             throw new ResponseStatusException(
                 HttpStatus.BAD_REQUEST,
                 "Photo must not exceed 5 MB."
@@ -375,13 +528,15 @@ public class StudentRegistrationServiceImpl
         }
 
         try {
+
             Path directory =
-                Paths.get(photoDirectory).toAbsolutePath().normalize();
+                Paths.get(photoDirectory)
+                    .toAbsolutePath()
+                    .normalize();
 
             Files.createDirectories(directory);
 
-            String filename =
-                UUID.randomUUID() + extension;
+            String filename = UUID.randomUUID() + extension;
 
             Path destination =
                 directory.resolve(filename).normalize();
@@ -389,7 +544,7 @@ public class StudentRegistrationServiceImpl
             if (!destination.startsWith(directory)) {
                 throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
-                    "Invalid photo filename."
+                    "Invalid photo destination."
                 );
             }
 
@@ -399,9 +554,14 @@ public class StudentRegistrationServiceImpl
                 StandardCopyOption.REPLACE_EXISTING
             );
 
+            log.info("Student photo saved successfully.");
+
             return destination.toString();
 
-        } catch (IOException e) {
+        } catch (IOException exception) {
+
+            log.error("Student photo storage failed.", exception);
+
             throw new ResponseStatusException(
                 HttpStatus.INTERNAL_SERVER_ERROR,
                 "Unable to save student photo."
@@ -409,9 +569,11 @@ public class StudentRegistrationServiceImpl
         }
     }
 
-    // STEP 5: Complete registration
+    // ------------------------------------------
+    // STEP 5: COMPLETE STUDENT REGISTRATION
+    // ------------------------------------------
+
     @Override
-    @Transactional
     public ApiMessageResponse registerStudent(
         String rawToken,
         MultipartFile photo
@@ -429,53 +591,67 @@ public class StudentRegistrationServiceImpl
             );
         }
 
-        StudentEntity student =
-            studentRepository.findByMobileNumber(mobile);
-
-        if (student == null) {
-            throw new ResponseStatusException(
-                HttpStatus.NOT_FOUND,
-                "Student record not found."
-            );
-        }
+        StudentEntity student = findStudent(mobile);
 
         String savedPhoto = savePhoto(photo);
 
-        StudentRegistrationEntity registration =
-            new StudentRegistrationEntity();
+        try {
 
-        registration.setStudentName(
-            student.getStudentName()
-        );
+            StudentRegistrationEntity registration =
+                new StudentRegistrationEntity();
 
-        registration.setMobileNumber(
-            student.getMobileNumber()
-        );
+            registration.setStudentName(
+                student.getStudentName()
+            );
 
-        registration.setEmail(student.getEmail());
+            registration.setMobileNumber(
+                student.getMobileNumber()
+            );
 
-        registration.setDepartment(
-            student.getDepartment()
-        );
+            // IMPORTANT: Save the email verified by OTP.
+            registration.setEmail(
+                token.getEmail()
+            );
 
-        registration.setStudentClass(
-            student.getStudentClass()
-        );
+            registration.setDepartment(
+                student.getDepartment()
+            );
 
-        registration.setPhotoPath(savedPhoto);
+            registration.setStudentClass(
+                student.getStudentClass()
+            );
 
-        registration.setRegisteredAt(
-            LocalDateTime.now()
-        );
+            registration.setPhotoPath(savedPhoto);
 
-        registrationRepository.save(registration);
+            registration.setRegisteredAt(
+                LocalDateTime.now()
+            );
 
-        // Token cannot be used again
-        token.setUsed(true);
-        tokenRepository.save(token);
+            registrationRepository.saveAndFlush(registration);
 
-        return new ApiMessageResponse(
-            "Student registration completed successfully."
-        );
+            // Make the token single-use.
+            token.setUsed(true);
+            tokenRepository.save(token);
+
+            log.info("Student registration completed successfully.");
+
+            return new ApiMessageResponse(
+                "Student registration completed successfully."
+            );
+
+        } catch (RuntimeException exception) {
+
+            // Avoid leaving an orphan photo if database saving fails.
+            try {
+                Files.deleteIfExists(Paths.get(savedPhoto));
+            } catch (IOException cleanupException) {
+                log.error(
+                    "Could not remove photo after registration failure.",
+                    cleanupException
+                );
+            }
+
+            throw exception;
+        }
     }
 }
