@@ -7,10 +7,19 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.mail.SimpleMailMessage;
-import org.springframework.mail.MailException;
-import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.web.client.HttpStatusCodeException;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestTemplate;
+
+import java.util.List;
+import java.util.Map;
 
 @Service
 public class EmailOtpSenderImpl implements EmailOtpSender {
@@ -18,30 +27,52 @@ public class EmailOtpSenderImpl implements EmailOtpSender {
     private static final Logger log =
         LoggerFactory.getLogger(EmailOtpSenderImpl.class);
 
-    private final JavaMailSender mailSender;
+    private static final String BREVO_EMAIL_API =
+        "https://api.brevo.com/v3/smtp/email";
 
-    @Value("${app.email.from:${spring.mail.username}}")
-    private String fromEmail;
+    private final RestTemplate restTemplate;
 
-    public EmailOtpSenderImpl(JavaMailSender mailSender) {
-        this.mailSender = mailSender;
+    @Value("${app.brevo.api-key}")
+    private String apiKey;
+
+    @Value("${app.brevo.sender-email}")
+    private String senderEmail;
+
+    @Value("${app.brevo.sender-name:SVML Library}")
+    private String senderName;
+
+    public EmailOtpSenderImpl() {
+
+        SimpleClientHttpRequestFactory factory =
+            new SimpleClientHttpRequestFactory();
+
+        factory.setConnectTimeout(10000);
+        factory.setReadTimeout(15000);
+
+        this.restTemplate = new RestTemplate(factory);
     }
 
     @Override
     public void sendOtp(String recipientEmail, String otp) {
 
-        log.info("Preparing student email verification message.");
+        if (apiKey == null || apiKey.isBlank()) {
+            throw new IllegalStateException(
+                "Brevo API key is not configured."
+            );
+        }
 
-        SimpleMailMessage message = new SimpleMailMessage();
+        if (senderEmail == null || senderEmail.isBlank()) {
+            throw new IllegalStateException(
+                "Brevo sender email is not configured."
+            );
+        }
 
-        message.setFrom(fromEmail);
-        message.setTo(recipientEmail);
+        log.info("Sending verification email using Brevo API.");
 
-        message.setSubject(
-            "Digi Book Bank - Email Verification OTP"
-        );
+        String subject =
+            "Digi Book Bank - Email Verification OTP";
 
-        message.setText(
+        String textContent =
             "Hello,\n\n" +
             "Your Digi Book Bank email verification OTP is:\n\n" +
             otp + "\n\n" +
@@ -50,25 +81,70 @@ public class EmailOtpSenderImpl implements EmailOtpSender {
             "If you did not request this verification, " +
             "please ignore this email.\n\n" +
             "Regards,\n" +
-            "Digi Book Bank"
+            "SVML Library";
+
+        Map<String, Object> sender = Map.of(
+            "name", senderName,
+            "email", senderEmail
         );
+
+        Map<String, Object> recipient = Map.of(
+            "email", recipientEmail
+        );
+
+        Map<String, Object> requestBody = Map.of(
+            "sender", sender,
+            "to", List.of(recipient),
+            "subject", subject,
+            "textContent", textContent
+        );
+
+        HttpHeaders headers = new HttpHeaders();
+
+        headers.set("api-key", apiKey);
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setAccept(List.of(MediaType.APPLICATION_JSON));
+
+        HttpEntity<Map<String, Object>> request =
+            new HttpEntity<>(requestBody, headers);
 
         try {
 
-            mailSender.send(message);
+            ResponseEntity<String> response =
+                restTemplate.exchange(
+                    BREVO_EMAIL_API,
+                    HttpMethod.POST,
+                    request,
+                    String.class
+                );
 
             log.info(
-                "Student verification email sent successfully."
+                "Brevo accepted the email request. HTTP status: {}",
+                response.getStatusCode().value()
             );
 
-        } catch (MailException exception) {
+        } catch (HttpStatusCodeException exception) {
 
             log.error(
-                "Failed to send student verification email.",
+                "Brevo API error. HTTP status: {}. Response: {}",
+                exception.getStatusCode().value(),
+                exception.getResponseBodyAsString()
+            );
+
+            throw new IllegalStateException(
+                "Brevo rejected the email request."
+            );
+
+        } catch (ResourceAccessException exception) {
+
+            log.error(
+                "Could not connect to Brevo API.",
                 exception
             );
 
-            throw exception;
+            throw new IllegalStateException(
+                "Unable to connect to the Brevo email service."
+            );
         }
     }
 }
